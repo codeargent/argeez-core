@@ -1,6 +1,5 @@
 ﻿using Argeez.Data.Context;
 using Argeez.Infrastructure.Configuration;
-using Argeez.Infrastructure.Web;
 using Microsoft.EntityFrameworkCore;
 
 namespace Argeez.Infrastructure
@@ -15,18 +14,8 @@ namespace Argeez.Infrastructure
             }
 
             // ----- CONFIGURATION -----
-            var backendConfig = self.Configuration.GetSection("Base").Get<BaseConfiguration>();
-            var azureADConfiguration = self.Configuration.GetSection("Identity").Get<AzureADConfiguration>();
             var coreConfig = self.Configuration.GetSection("CoreConfiguration").Get<CoreConfiguration>();
             var environment = self.Configuration.GetSection("Environment").Get<string>();
-
-            if (backendConfig == null) {
-                throw new Exception("Fatal::BaseConfiguration");
-            }
-
-            if (azureADConfiguration == null) {
-                throw new Exception("Fatal::AzureADConfiguration");
-            }
             
             if (coreConfig == null) {
                 throw new Exception("Fatal::CoreConfiguration");
@@ -37,8 +26,6 @@ namespace Argeez.Infrastructure
             }
 
             self.Services
-                .AddSingleton(backendConfig)
-                .AddSingleton(azureADConfiguration)
                 .AddSingleton(coreConfig)
                 .AddSingleton(new EnvironmentConfiguration { Environment = environment });
 
@@ -54,10 +41,6 @@ namespace Argeez.Infrastructure
                     x => x.MigrationsHistoryTable("MigrationsHistory")
                 );
             });
-
-            //DOCS
-            self.Services
-                .ConfigureSwaggerDocs();
 
             // HTTP
             self.Services

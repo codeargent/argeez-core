@@ -1,9 +1,12 @@
 using Argeez.Infrastructure;
 using Argeez.Infrastructure.Configuration;
 using Argeez.Infrastructure.DependencyInjection;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Identity.Web;
+using Microsoft.IdentityModel.Tokens;
+using Scalar.AspNetCore;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Host.ConfigureAppSettingFiles();
@@ -11,17 +14,95 @@ builder.Host.ConfigureAppSettingFiles();
 // Add services to the container.
 builder.Services.AddControllers();
 
+// --- CORS (allow React dev server) ---
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("Argeez", policy =>
+        policy.WithOrigins("http://localhost:3000")
+              .AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowCredentials());
+});
+
 // ------------------------------------------------------------
 // Authentication
 // ------------------------------------------------------------
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddMicrosoftIdentityWebApi(builder.Configuration, "Identity", "Bearer", true);
+
+// --- Google OAuth ---
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultSignInScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddCookie()
+.AddGoogle(options =>
+{
+    var clientId = builder.Configuration["Authentication:Google:ClientId"];
+    if (clientId == null)
+    {
+        throw new ArgumentNullException(nameof(clientId));
+    }
+
+    var clientSecret = builder.Configuration["Authentication:Google:ClientSecret"];
+    if (clientSecret == null)
+    {
+        throw new ArgumentNullException(nameof(clientSecret));
+    }
+
+    options.ClientId = clientId;
+    options.ClientSecret = clientSecret;
+    options.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.CallbackPath = "/signin-google";
+})
+.AddMicrosoftAccount(options =>
+{
+    var clientId = builder.Configuration["Authentication:Microsoft:ClientId"];
+    if (clientId == null)
+    {
+        throw new ArgumentNullException(nameof(clientId));
+    }
+
+    var clientSecret = builder.Configuration["Authentication:Microsoft:ClientSecret"];
+    if (clientSecret == null)
+    {
+        throw new ArgumentNullException(nameof(clientSecret));
+    }
+
+    options.ClientId = clientId;
+    options.ClientSecret = clientSecret;
+    options.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.CallbackPath = "/signin-microsoft";
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = builder.Configuration["Jwt:Issuer"],
+        ValidAudience = builder.Configuration["Jwt:Audience"],
+        IssuerSigningKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Secret"]!))
+    };
+
+    // Read token from cookie if no Authorization header present
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            context.Token = context.Request.Cookies["auth_token"];
+            return Task.CompletedTask;
+        }
+    };
+});
 
 // ------------------------------------------------------------
-// Swagger
+// Scalar
 // ------------------------------------------------------------
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddOpenApi();
 
 // ------------------------------------------------------------
 // Application infrastructure
@@ -63,23 +144,15 @@ try
     // --------------------------------------------------------
     if (app.Environment.IsDevelopment())
     {
-        app.UseSwagger();
-        app.UseSwaggerUI(c =>
-        {
-            c.DisplayRequestDuration();
-        });
+        app.MapOpenApi();
+        app.MapScalarApiReference();
     }
 
-    //app.EnsureMigrationOfContext<CoreDomainDbContext>();
+    // app.EnsureMigrationOfContext<CoreDomainDbContext>();
 
     app.UseHttpsRedirection();
 
-    app.UseCors(opt =>
-    {
-        opt.AllowAnyOrigin()
-           .AllowAnyMethod()
-           .AllowAnyHeader();
-    });
+    app.UseCors("Argeez");
 
     app.UseAuthentication();
     app.UseAuthorization();
